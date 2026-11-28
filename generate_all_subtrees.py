@@ -1,8 +1,26 @@
+import io
+import os
 from pathlib import Path
 import matplotlib.pyplot as plt
 import networkx as nx
 import RWjson
 import time
+
+from docx import Document
+from docx.shared import Cm, Pt
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+
+
+from itertools import product
+
+
+# -----------------------------------------------------------------------------
+# Parameters
+# -----------------------------------------------------------------------------
+
+M_MAX = 6       # maximum depth
+N_MAX = 8       # maximum width
 
 
 # -----------------------------------------------------------------------------
@@ -11,7 +29,15 @@ import time
 
 def main():
 
+    doc = Document()
+
     h = get_input("inputs")
+
+    image_stream = draw_figure_2(h)
+
+    # p = doc.add_paragraph("Internal links: blue")
+
+    doc.add_picture(image_stream)
 
     print(
             "nodes:", h.number_of_nodes(),
@@ -21,9 +47,12 @@ def main():
     )
     time0 = time.time()
 
-    subtrees = generate_all_subtrees(h)
+    subtrees = generate_all_subtrees_optimized(h)
 
     print("Number of subtrees:", len(subtrees))
+
+    assert all(graph_depth(g) <= M_MAX for g in subtrees)
+    assert all(graph_width(g) <= N_MAX for g in subtrees)
 
     for i, g in enumerate(subtrees):
         root = next(v for v in g if g.in_degree(v) == 0)
@@ -35,7 +64,11 @@ def main():
             f"root={root}"
         )
 
-        draw_figure(g)
+        image_stream = draw_figure_2(g)
+        doc.add_picture(image_stream)
+
+    # pth = os.path.join(self.model_dir, "LNode.docx")
+    doc.save("generate_all_subtrees.docx")    
 
     time1 = time.time() - time0
 
@@ -129,8 +162,16 @@ def generate_all_subtrees(h):
 
         g = h.edge_subgraph(edge_set).copy()
 
+        # if is_radial_tree(g):
+        #     candidates.append(g)
+
         if is_radial_tree(g):
-            candidates.append(g)
+
+            m = graph_depth(g)
+            n = graph_width(g)
+
+            if m <= M_MAX and n <= N_MAX:
+                candidates.append(g)
 
         # Expand by adding edges adjacent to the current subtree.
         boundary = set()
@@ -150,6 +191,105 @@ def generate_all_subtrees(h):
 
             if new_edge_set not in seen:
                 stack.append(new_edge_set)
+
+    return candidates
+
+
+def generate_all_subtrees_optimized(h):
+
+    """
+    Generates all connected subtrees of a rooted directed tree.
+
+    Constraints:
+        depth <= M_MAX
+        width <= N_MAX
+    """
+
+    # -----------------------------------------------------------------
+    # Validate input graph
+    # -----------------------------------------------------------------
+
+    if not nx.is_directed_acyclic_graph(h):
+        raise ValueError("Input graph must be a DAG.")
+
+    if not nx.is_weakly_connected(h):
+        raise ValueError("Input graph must be connected.")
+
+    if any(h.in_degree(v) > 1 for v in h):
+        raise ValueError(
+            "Input graph is not a directed tree."
+        )
+
+    if h.number_of_edges() == 0:
+        return []
+
+    # -----------------------------------------------------------------
+    # Generate all possible edge configurations rooted at node.
+    # -----------------------------------------------------------------
+
+    def generate_configurations(node, remaining_depth):
+
+        # Empty configuration is always possible.
+        yield frozenset()
+
+        if remaining_depth == 0:
+            return
+
+        children = list(h.successors(node))
+
+        if not children:
+            return
+
+        child_options = []
+
+        for child in children:
+
+            options = [frozenset()]
+
+            for sub_edges in generate_configurations(
+                child,
+                remaining_depth - 1
+            ):
+
+                options.append(
+                    frozenset([(node, child)]) | sub_edges
+                )
+
+            child_options.append(options)
+
+        # Combine choices from all children.
+        for combination in product(*child_options):
+
+            edges = frozenset().union(
+                *(e for e in combination if e is not None)
+            )
+
+            yield edges
+
+    # -----------------------------------------------------------------
+    # Generate subtrees rooted at every node.
+    # -----------------------------------------------------------------
+
+    candidates = []
+    seen = set()
+
+    for root in h.nodes:
+
+        for edge_set in generate_configurations(
+            root,
+            M_MAX
+        ):
+
+            if not edge_set:
+                continue
+
+            g = h.edge_subgraph(edge_set).copy()
+
+            # Check maximum width.
+            if graph_width(g) <= N_MAX and edge_set not in seen:
+
+                candidates.append(g)
+                seen.add(edge_set)
 
     return candidates
 
@@ -215,7 +355,7 @@ def graph_width(g):
 
 def draw_figure(G):
     pos = nx.nx_agraph.graphviz_layout(G, prog="dot")
-    plt.figure()
+    fig = plt.figure()
     nx.draw(G,
         pos,
         with_labels=True,
@@ -224,7 +364,48 @@ def draw_figure(G):
         node_color="lightblue",
         arrows=True)
     plt.axis("equal")
-    plt.show()
+    # # # plt.show()
+    # # return fig
+    # Save figure to memory
+    image_stream = io.BytesIO()
+    fig.savefig(image_stream, format='png', dpi=300, bbox_inches='tight')
+    image_stream.seek(0)
+    return image_stream
+
+
+def draw_figure_2(G):
+
+    pos = nx.nx_agraph.graphviz_layout(G, prog="dot")
+
+    fig = plt.figure()
+
+    nx.draw(
+        G,
+        pos,
+        with_labels=True,
+        font_size=10,
+        node_size=500,
+        node_color="lightblue",
+        arrows=True
+    )
+
+    plt.axis("equal")
+
+    image_stream = io.BytesIO()
+
+    fig.savefig(
+        image_stream,
+        format="png",
+        dpi=300,
+        bbox_inches="tight"
+    )
+
+    image_stream.seek(0)
+
+    plt.close(fig)
+
+    return image_stream
+
 
 
 # -----------------------------------------------------------------------------
