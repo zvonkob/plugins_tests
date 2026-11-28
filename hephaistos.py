@@ -105,8 +105,11 @@ def generate_candidates(
     """
     Generate valid overlapping subgraphs.
 
-    Every original edge must be covered by at least
-    one candidate.
+    m_max and n_max are fixed. If candidate generation fails,
+    m_min and/or n_min are reduced automatically. The first
+    successful pair of minimum limits is used.
+
+    Every original edge must be covered by at least one candidate.
     """
 
     if not nx.is_directed_acyclic_graph(h):
@@ -124,12 +127,73 @@ def generate_candidates(
     if h.number_of_edges() == 0:
         raise ValueError("Input graph must contain edges.")
 
+    # Try the smallest total reduction first. If equally costly,
+    # prefer reducing n_min before reducing m_min.
+    attempts = []
+    for depth_reduction in range(m_min):
+        for width_reduction in range(n_min):
+            trial_m_min = m_min - depth_reduction
+            trial_n_min = n_min - width_reduction
+            attempts.append((
+                depth_reduction + width_reduction,
+                width_reduction,
+                depth_reduction,
+                trial_m_min,
+                trial_n_min,
+            ))
+
+    attempts.sort()
+    failures = []
+
+    for _, _, _, trial_m_min, trial_n_min in attempts:
+        try:
+            candidates = _generate_candidates_once(
+                h,
+                trial_m_min,
+                m_max,
+                trial_n_min,
+                n_max,
+                beam_width=beam_width,
+                max_states=max_states,
+            )
+        except RuntimeError as exc:
+            failures.append((trial_m_min, trial_n_min, str(exc)))
+            continue
+
+        if (trial_m_min, trial_n_min) != (m_min, n_min):
+            import warnings
+            warnings.warn(
+                "Candidate generation required relaxed minimum limits: "
+                f"m_min={trial_m_min}, n_min={trial_n_min}. "
+                f"The maximum limits remain m_max={m_max}, n_max={n_max}.",
+                RuntimeWarning,
+            )
+
+        return candidates
+
+    last_error = failures[-1][2] if failures else "No attempt was made."
+    raise RuntimeError(
+        "Candidate generation failed for all permitted minimum limits. "
+        f"The fixed maximum limits were m_max={m_max}, n_max={n_max}. "
+        f"Last error: {last_error}"
+    )
+
+
+def _generate_candidates_once(
+    h,
+    m_min,
+    m_max,
+    n_min,
+    n_max,
+    beam_width=100,
+    max_states=10000,
+):
+    """Generate candidates using one fixed pair of minimum limits."""
+
     candidates = []
     covered_edges = set()
 
     for edge in h.edges():
-
-        # Already covered by an existing candidate.
         if edge in covered_edges:
             continue
 
@@ -148,15 +212,15 @@ def generate_candidates(
         if g is None:
             raise RuntimeError(
                 f"Search failed to find a valid candidate "
-                f"containing edge {edge}."
+                f"containing edge {edge} with "
+                f"m_min={m_min}, m_max={m_max}, "
+                f"n_min={n_min}, n_max={n_max}."
             )
 
         candidates.append(g)
         covered_edges.update(g.edges())
 
-    # Mandatory edge coverage verification.
     missing_edges = set(h.edges()) - covered_edges
-
     if missing_edges:
         raise RuntimeError(
             f"Candidate coverage failure: {missing_edges}"
