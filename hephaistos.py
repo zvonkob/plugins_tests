@@ -1,8 +1,22 @@
+import io
 from pathlib import Path
 import matplotlib.pyplot as plt
 import networkx as nx
 import RWjson
 import time
+
+from docx import Document
+from docx.shared import Cm, Pt
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+
+
+# -----------------------------------------------------------------------------
+# Parameters
+# -----------------------------------------------------------------------------
+
+M_MAX = 6       # maximum depth
+N_MAX = 8       # maximum width
 
 
 # -----------------------------------------------------------------------------
@@ -11,7 +25,12 @@ import time
 
 def main():
 
+    doc = Document()
+
     h = get_input("inputs")
+
+    image_stream = draw_figure_2(h)
+    doc.add_picture(image_stream)
 
     print(
             "nodes:", h.number_of_nodes(),
@@ -24,9 +43,9 @@ def main():
     candidates = generate_candidates(
             h,
             m_min=2,
-            m_max=6,
+            m_max=M_MAX,
             n_min=3,
-            n_max=8,
+            n_max=N_MAX,
             beam_width=100,
             max_states=10000,
     )
@@ -39,19 +58,23 @@ def main():
 
     print(f"Time required: {time1:.1f} sec.")
 
-    draw_figure(h)
-
     print("Number of candidates:", len(candidates))
 
     for i, g in enumerate(candidates):
-        print(
-                i+1,
-                "nodes:", g.number_of_nodes(),
-                "edges:", g.number_of_edges(),
-                "depth:", graph_depth(g),
-                "width:", graph_width(g)
-        )
-        draw_figure(g)
+    #     print(
+    #             i+1,
+    #             "nodes:", g.number_of_nodes(),
+    #             "edges:", g.number_of_edges(),
+    #             "depth:", graph_depth(g),
+    #             "width:", graph_width(g)
+    #     )
+        image_stream = draw_figure_2(g)
+        doc.add_picture(image_stream)
+        
+        # draw_figure(g)
+    doc.save("hephaistos.docx")    
+
+    draw_figure(h)
 
 
 # -----------------------------------------------------------------------------
@@ -88,6 +111,43 @@ def draw_figure(G):
         arrows=True)
     plt.axis("equal")
     plt.show()
+
+
+# -----------------------------------------------------------------------------
+
+
+def draw_figure_2(G):
+
+    pos = nx.nx_agraph.graphviz_layout(G, prog="dot")
+
+    fig = plt.figure()
+
+    nx.draw(
+        G,
+        pos,
+        with_labels=True,
+        font_size=10,
+        node_size=500,
+        node_color="lightblue",
+        arrows=True
+    )
+
+    plt.axis("equal")
+
+    image_stream = io.BytesIO()
+
+    fig.savefig(
+        image_stream,
+        format="png",
+        dpi=300,
+        bbox_inches="tight"
+    )
+
+    image_stream.seek(0)
+
+    plt.close(fig)
+
+    return image_stream
 
 
 # -----------------------------------------------------------------------------
@@ -145,9 +205,12 @@ def generate_candidates(
     attempts.sort()
     failures = []
 
+    ii = 0
+
     for _, _, _, trial_m_min, trial_n_min in attempts:
         try:
             candidates = _generate_candidates_once(
+                ii,
                 h,
                 trial_m_min,
                 m_max,
@@ -180,6 +243,7 @@ def generate_candidates(
 
 
 def _generate_candidates_once(
+    ii, 
     h,
     m_min,
     m_max,
@@ -216,6 +280,15 @@ def _generate_candidates_once(
                 f"m_min={m_min}, m_max={m_max}, "
                 f"n_min={n_min}, n_max={n_max}."
             )
+
+        ii += 1
+        print(
+                "figure:", ii,
+                "nodes:", g.number_of_nodes(),
+                "edges:", g.number_of_edges(),
+                "depth:", graph_depth(g),
+                "width:", graph_width(g)
+        )
 
         candidates.append(g)
         covered_edges.update(g.edges())
